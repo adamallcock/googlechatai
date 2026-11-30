@@ -470,12 +470,9 @@ async function executePlanInternal(
       string | number | boolean | null | undefined
     >;
     const requestId = asString(step.query.requestId);
-    const idempotent =
-      method === "GET" ||
-      method === "DELETE" ||
-      method === "PATCH" ||
-      method === "PUT" ||
-      requestId !== null;
+    const idempotent = request.idempotent !== false &&
+      (method === "GET" || method === "DELETE" || method === "PATCH" ||
+        method === "PUT" || requestId !== null);
     step.url = `${baseUrl}/${path.replace(/^\//, "")}${buildQueryString(step.query)}`;
     return client.request({
       resourcePath: path,

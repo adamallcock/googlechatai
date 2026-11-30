@@ -125,6 +125,7 @@ write is also available as a dry-run plan before execution.
 | Attachments | Metadata normalization, download/upload plans, policy gates, parser hooks, Drive export plans, optional OpenAI/Gemini voice transcription providers |
 | Context for AI | Thread/space readers, recursive quoted-message context, structured inline/footer citations, identity resolution with explicit unavailability, bounded message-search context, plus model-safe projection with provenance/trust labels, cursor exclusion, and default email redaction |
 | Reactions and pins | Reaction planners with feedback mapping, user-authorized Developer Preview message-pin planners |
+| Thread read state | User-authorized GET and opt-in PATCH with a separate write scope. [SDK contract](docs/research/2026-11-30-google-chat-thread-read-state-discovery-review.md#sdk-contract) |
 | Transport | Retry/backoff with Retry-After, 401 refresh-and-replay, structural idempotency stores including injected Firestore reference stores, token stores (file, Secret Manager), queue adapters (Cloud Tasks, Pub/Sub, file) |
 | Capabilities | `explainChatCapability`, permission plans, and error explainers for 401/403/404/429/5xx remediation |
 

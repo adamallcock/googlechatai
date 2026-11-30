@@ -124,6 +124,65 @@ test("space read-state update refuses live run without explicit write gate", asy
   );
 });
 
+test("thread mutation requires the write gate and a full smoke-space thread name", async (t) => {
+  const metadataPath = await writeMetadata(t);
+  const args = ["node", "smoke.mjs", "--exercise-thread-read-state-update"];
+  await assert.rejects(
+    () => loadUserStateSmokeConfig({ argv: args, env: smokeEnv(metadataPath) }),
+    /GOOGLE_CHAT_AI_ENABLE_LIVE_USER_READ_STATE_WRITE=1/,
+  );
+  for (const thread of ["threads/BBB", "spaces/AAAA-smoke/threads/..", "spaces/other/threads/BBB"]) {
+    await assert.rejects(
+      () => loadUserStateSmokeConfig({
+        argv: [...args, "--dry-run", `--thread=${thread}`],
+        env: smokeEnv(metadataPath),
+      }),
+      /require --thread|belong to the configured smoke space/,
+    );
+  }
+});
+
+for (const ambiguousWrite of [false, true]) {
+  test(`thread smoke restores the cursor after ${ambiguousWrite ? "an ambiguous write" : "verifying a rewind"}`, async (t) => {
+    const metadataPath = await writeMetadata(t);
+    const config = await loadUserStateSmokeConfig({
+      argv: ["node", "smoke.mjs", "--exercise-thread-read-state-update",
+        "--thread=spaces/AAAA-smoke/threads/BBB", "--surface=threadReadState"],
+      env: smokeEnv(metadataPath, { GOOGLE_CHAT_AI_ENABLE_LIVE_USER_READ_STATE_WRITE: "1" }),
+    });
+    const original = "2026-11-30T17:59:59.123456789Z";
+    const epoch = "1970-01-01T00:00:00Z";
+    let cursor = original;
+    const patches = [];
+    const name = "users/me/spaces/AAAA-smoke/threads/BBB/threadReadState";
+    const result = await runUserStateSmoke(config, {
+      readFile: async () => "{}",
+      readOAuthClientConfigImpl: () => ({}),
+      mkdir: async () => {},
+      writeFile: async () => {},
+      chatRequestWithUserAuthImpl: async ({ url, init, scopes }) => {
+        if (init.method === "PATCH") {
+          assert.ok(url.endsWith(`/${name}?updateMask=lastReadTime`));
+          assert.equal(init.idempotent, false);
+          assert.deepEqual(scopes, ["https://www.googleapis.com/auth/chat.users.readstate"]);
+          const body = JSON.parse(init.body);
+          assert.equal(body.name, name);
+          cursor = body.lastReadTime;
+          patches.push(cursor);
+          if (ambiguousWrite && cursor === epoch) throw new Error("socket interrupted");
+        }
+        return { ok: true, status: 200, json: { name, lastReadTime: cursor } };
+      },
+    });
+    assert.deepEqual(patches, [epoch, original]);
+    assert.equal(result.ok, !ambiguousWrite);
+    assert.equal(result.mutations[0].changedAwayFromOriginal, !ambiguousWrite);
+    assert.equal(result.mutations[0].restoredOriginal, true);
+    assert.equal(JSON.stringify(result).includes(original), false);
+    assert.equal(JSON.stringify(result).includes("AAAA-smoke"), false);
+  });
+}
+
 test("notification patch dry-run exposes reversible user-write plan", async (t) => {
   const metadataPath = await writeMetadata(t);
   const config = await loadUserStateSmokeConfig({

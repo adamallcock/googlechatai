@@ -547,6 +547,25 @@ Evidence saves timestamp hashes and availability flags, not raw read-state
 timestamps. The expected Chat UI result is no new message and no deliberate
 unread-state change.
 
+To verify a thread read-state write, use a dedicated smoke thread with a
+previously read message and the same `--write-state` user scope. Verify the
+Chat app is installed in the smoke space before running the test.
+
+```bash
+RUN_LIVE_CHAT_USER_STATE_SMOKE=1 \
+GOOGLE_CHAT_AI_ENABLE_LIVE_USER_READ_STATE_WRITE=1 \
+pnpm live:chat-user-state-smoke -- \
+  --surface=threadReadState \
+  --thread=spaces/<space>/threads/<thread> \
+  --exercise-thread-read-state-update
+```
+
+The harness captures the initial cursor, sets it to the Unix epoch, verifies
+the changed cursor with GET, and restores the original timestamp. It attempts
+restoration even if the first write reports an ambiguous failure. A clean run
+requires both the changed and restored cursors to be verified. Evidence saves
+timestamp hashes and restoration status.
+
 ## User Sections And Navigation QA Run
 
 Use the sections smoke harness when you need to verify installed-user access to

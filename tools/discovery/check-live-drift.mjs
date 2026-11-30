@@ -6,9 +6,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 export const baselinePath = path.join(
   repoRoot,
-  "discovery/google-chat-v1-20261107.methods.json",
+  "discovery/google-chat-v1-20261126.methods.json",
 );
-const discoveryUrl = "https://chat.googleapis.com/$discovery/rest?version=v1";
+export const discoveryUrl = "https://chat.googleapis.com/$discovery/rest?version=v1";
 
 // Exit code contract: 0 = no drift, 1 = drift detected, 2 = fetch/network
 // error (could not determine drift either way).

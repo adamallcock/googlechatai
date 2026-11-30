@@ -16,7 +16,9 @@ test("reviewed baseline reproduces pinned source signatures without network acce
 test("baseline integrity rejects altered hashes, provenance, revisions, or methods", () => {
   for (const changes of [
     { sourceSha256: "0".repeat(64) },
-    { source: "https://chat.googleapis.com/$discovery/rest?version=v1" },
+    { source: "https://www.googleapis.com/discovery/v1/apis/chat/v2/rest" },
+    { source: "https://raw.githubusercontent.com/googleapis/discovery-artifact-manager/master/discoveries/chat.v1.json" },
+    { checkedAt: undefined },
     { revision: "20260920" },
     { signatureVersion: 1 },
     { methods: [...baseline.methods, baseline.methods[0]] },

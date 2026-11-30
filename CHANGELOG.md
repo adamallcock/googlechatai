@@ -4,6 +4,12 @@ All notable changes to googlechatai are documented here. The project follows
 semantic versioning from 0.1.0 onward. Prerelease APIs may still change before
 the stable 0.1.0 release.
 
+## Unreleased
+
+- Pin Google Chat discovery revision `20261126`. Add user-authorized thread
+  read-state reads and opt-in updates in Node.js and Python, including support
+  for moving the read position backward to mark a thread unread.
+
 ## 0.1.0-beta.5 — 2026-11-09
 
 - Allow explicit empty `cardsV2` arrays in Node/Python replace-cards plans,

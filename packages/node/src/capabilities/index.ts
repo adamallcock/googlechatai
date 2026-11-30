@@ -44,8 +44,10 @@ const CHAT_MEMBERSHIPS_READONLY_SCOPE =
   "https://www.googleapis.com/auth/chat.memberships.readonly";
 const CHAT_CUSTOM_EMOJIS_READONLY_SCOPE =
   "https://www.googleapis.com/auth/chat.customemojis.readonly";
-const CHAT_USERS_READSTATE_SCOPE =
+export const CHAT_USERS_READSTATE_READONLY_SCOPE =
   "https://www.googleapis.com/auth/chat.users.readstate.readonly";
+export const CHAT_USERS_READSTATE_WRITE_SCOPE =
+  "https://www.googleapis.com/auth/chat.users.readstate";
 const CHAT_USERS_SPACESETTINGS_SCOPE =
   "https://www.googleapis.com/auth/chat.users.spacesettings";
 const CHAT_USERS_SECTIONS_SCOPE =
@@ -315,13 +317,40 @@ const CAPABILITIES: CapabilityRecord[] = [
     googleMethod: "users.spaces.getSpaceReadState",
     defaultPrincipal: "user",
     supportedPrincipals: ["user"],
-    requiredScopes: [CHAT_USERS_READSTATE_SCOPE],
+    requiredScopes: [CHAT_USERS_READSTATE_READONLY_SCOPE],
     adminApproval: "user_consent_required",
     membership: "user_must_have_access",
     readWriteRisk: "read",
     idempotency: "read_only",
     retryPolicy: "retry_reads",
     liveSafe: true,
+  },
+  {
+    intent: "threads.read_state.get",
+    googleMethod: "users.spaces.threads.getThreadReadState",
+    defaultPrincipal: "user",
+    supportedPrincipals: ["user"],
+    requiredScopes: [CHAT_USERS_READSTATE_READONLY_SCOPE],
+    adminApproval: "user_consent_required",
+    membership: "user_must_have_access",
+    readWriteRisk: "read",
+    idempotency: "read_only",
+    retryPolicy: "retry_reads",
+    liveSafe: true,
+  },
+  {
+    intent: "threads.read_state.update",
+    googleMethod: "users.spaces.threads.updateThreadReadState",
+    defaultPrincipal: "user",
+    supportedPrincipals: ["user"],
+    requiredScopes: [CHAT_USERS_READSTATE_WRITE_SCOPE],
+    adminApproval: "user_consent_required",
+    membership: "user_must_have_access",
+    readWriteRisk: "write",
+    idempotency: "target_resource_idempotent",
+    retryPolicy: "retry_replay_safe_only",
+    liveSafe: false,
+    knownLimitations: ["Updates only the calling user's read position, which can move backward."],
   },
   {
     intent: "users.notification_settings",

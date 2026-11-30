@@ -1163,7 +1163,7 @@ Read-state primitives:
 
 - Get space read state.
 - Update space read state.
-- Get thread read state.
+- Get and update the calling user's thread read state (implemented).
 - Mark space read.
 - Mark thread read where supported by available APIs.
 - Build unread summary from read state plus message list.
@@ -1492,6 +1492,7 @@ This table maps the live discovery surface checked on 2026-06-29 to package modu
 | `users.spaces.spaceNotificationSetting.get` | `notifications` | Read notification settings |
 | `users.spaces.spaceNotificationSetting.patch` | `notifications` | Mute/unmute/notification policy |
 | `users.spaces.threads.getThreadReadState` | `readState` | Thread unread state |
+| `users.spaces.threads.updateThreadReadState` | `readState` | Mark a thread read or unread for the calling user |
 | `users.spaces.updateSpaceReadState` | `readState` | Mark space read |
 
 Discovery-listed Developer Preview and docs-listed surfaces to verify and wrap:

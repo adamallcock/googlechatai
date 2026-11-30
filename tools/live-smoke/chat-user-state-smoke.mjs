@@ -79,6 +79,19 @@ const SPACE_READ_STATE_UPDATE_SURFACE = {
   docsStatus: "docs_listed",
 };
 
+const THREAD_READ_STATE_UPDATE_SURFACE = {
+  key: "threadReadStateUpdate",
+  label: "users.spaces.threads.updateThreadReadState",
+  docsUrl:
+    "https://developers.google.com/workspace/chat/api/reference/rest/v1/users.spaces.threads/updateThreadReadState",
+  method: "PATCH",
+  pathTemplate:
+    "/v1/{threadReadState.name=users/*/spaces/*/threads/*/threadReadState}?updateMask=lastReadTime",
+  scopes: USER_AUTH_SCOPES.writeState,
+  docsStatus: "docs_listed",
+};
+const THREAD_SMOKE_UNREAD_CURSOR = "1970-01-01T00:00:00Z";
+
 const USER_WRITE_GATES = new Set([
   "GOOGLE_CHAT_AI_ENABLE_LIVE_USER_SETTINGS_WRITE",
   "GOOGLE_CHAT_AI_ENABLE_LIVE_USER_READ_STATE_WRITE",
@@ -109,6 +122,7 @@ function parseArgs(argv) {
     surfaces: [],
     exerciseNotificationPatch: false,
     exerciseSpaceReadStateUpdate: false,
+    exerciseThreadReadStateUpdate: false,
     notificationSettingTarget: null,
     help: false,
   };
@@ -143,6 +157,8 @@ function parseArgs(argv) {
       args.exerciseNotificationPatch = true;
     } else if (arg === "--exercise-space-read-state-update") {
       args.exerciseSpaceReadStateUpdate = true;
+    } else if (arg === "--exercise-thread-read-state-update") {
+      args.exerciseThreadReadStateUpdate = true;
     } else if (arg === "--notification-setting-target") {
       args.notificationSettingTarget = rest[++index];
     } else if (arg.startsWith("--notification-setting-target=")) {
@@ -354,6 +370,21 @@ function spaceReadStateUpdatePlan(config) {
       targetLastReadTime: "current-observed-lastReadTime",
     },
   ];
+}
+
+function threadReadStateUpdatePlan(config) {
+  if (!config.mutation?.exerciseThreadReadStateUpdate) {
+    return [];
+  }
+  return [{
+    ...surfacePlan(THREAD_READ_STATE_UPDATE_SURFACE),
+    write: true,
+    reversible: true,
+    explicitWriteGate: "GOOGLE_CHAT_AI_ENABLE_LIVE_USER_READ_STATE_WRITE",
+    updateMask: "lastReadTime",
+    targetLastReadTime: "unix-epoch",
+    restoreOriginal: true,
+  }];
 }
 
 function encodePathPart(value) {
@@ -937,6 +968,107 @@ async function exerciseSpaceReadStateUpdate({
   };
 }
 
+async function exerciseThreadReadStateUpdate({
+  config,
+  oauthClient,
+  chatRequestWithUserAuthImpl,
+}) {
+  const readSurface = USER_STATE_SURFACES.threadReadState;
+  const writeSurface = THREAD_READ_STATE_UPDATE_SURFACE;
+  const name = `users/me/spaces/${config.spaceId}/threads/${config.threadId}/threadReadState`;
+  const readUrl = surfaceUrl(readSurface, config);
+  const writeUrl = `${readUrl}?updateMask=lastReadTime`;
+  const result = {
+    ...surfacePlan(writeSurface),
+    write: true,
+    reversible: true,
+    ok: false,
+    blocked: false,
+    allowedBlocked: false,
+    blockedReason: null,
+    before: null,
+    patch: null,
+    changed: null,
+    restore: null,
+    after: null,
+    changedAwayFromOriginal: false,
+    restoredOriginal: false,
+  };
+
+  async function request(surface, lastReadTime) {
+    const write = surface === writeSurface;
+    const init = write
+      ? {
+          method: "PATCH",
+          idempotent: false,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ name, lastReadTime }),
+        }
+      : surfaceInit();
+    try {
+      const response = await callUserAuthSurface({
+        oauthClient,
+        tokenStorePath: config.userAuth.tokenStorePath,
+        scopes: writeSurface.scopes,
+        url: write ? writeUrl : readUrl,
+        init,
+        chatRequestWithUserAuthImpl,
+      });
+      return {
+        step: {
+          ...summarizeResult(surface, response, config.allowBlocked),
+          scopes: writeSurface.scopes,
+          response: response.ok ? summarizeSpaceReadState(response.json) : null,
+        },
+        cursor: response.ok ? response.json?.lastReadTime : null,
+      };
+    } catch (error) {
+      const authRequired = error instanceof UserAuthRequiredError;
+      return {
+        step: {
+          ...summarizeAuthRequired(surface, error, authRequired && config.allowBlocked),
+          scopes: writeSurface.scopes,
+          status: authRequired ? "auth_required" : "request_failed",
+          blockedReason: authRequired ? "auth_required" : "request_failed",
+        },
+        cursor: null,
+      };
+    }
+  }
+
+  const before = await request(readSurface);
+  result.before = before.step;
+  if (!before.step.ok || typeof before.cursor !== "string" ||
+      !(Date.parse(before.cursor) > Date.parse(THREAD_SMOKE_UNREAD_CURSOR))) {
+    result.blocked = true;
+    result.allowedBlocked = before.step.allowedBlocked;
+    result.blockedReason = before.step.blockedReason ?? "missing_restorable_thread_cursor";
+    return result;
+  }
+
+  try {
+    result.patch = (await request(writeSurface, THREAD_SMOKE_UNREAD_CURSOR)).step;
+    if (result.patch.ok) {
+      const changed = await request(readSurface);
+      result.changed = changed.step;
+      result.changedAwayFromOriginal = changed.step.ok &&
+        Date.parse(changed.cursor) === Date.parse(THREAD_SMOKE_UNREAD_CURSOR);
+    }
+  } finally {
+    result.restore = (await request(writeSurface, before.cursor)).step;
+    const after = await request(readSurface);
+    result.after = after.step;
+    result.restoredOriginal = after.step.ok && after.cursor === before.cursor;
+  }
+
+  result.ok = result.changedAwayFromOriginal && result.restore.ok && result.restoredOriginal;
+  result.blocked = !result.ok;
+  result.blockedReason = result.ok
+    ? null
+    : result.restoredOriginal ? "thread_cursor_change_unverified" : "thread_cursor_restore_unverified";
+  return result;
+}
+
 async function exerciseNotificationPatch({
   config,
   oauthClient,
@@ -1156,7 +1288,7 @@ export async function loadUserStateSmokeConfig({
     );
   }
   if (
-    args.exerciseSpaceReadStateUpdate &&
+    (args.exerciseSpaceReadStateUpdate || args.exerciseThreadReadStateUpdate) &&
     !args.dryRun &&
     env.GOOGLE_CHAT_AI_ENABLE_LIVE_USER_READ_STATE_WRITE !== "1"
   ) {
@@ -1175,6 +1307,11 @@ export async function loadUserStateSmokeConfig({
 
   const spaceId = parseSpaceId(metadata.space);
   const threadId = parseThreadId(args.thread, spaceId);
+  if (args.exerciseThreadReadStateUpdate &&
+      (!args.thread?.startsWith("spaces/") || !threadId ||
+        [spaceId, threadId].some((id) => id === "." || id === ".."))) {
+    throw new Error("Thread read-state writes require --thread=spaces/{space}/threads/{thread}.");
+  }
   const runId = makeRunId(env);
   const evidencePath =
     resolvePath(args.evidencePath, cwd) ??
@@ -1196,6 +1333,7 @@ export async function loadUserStateSmokeConfig({
     mutation: {
       exerciseNotificationPatch: args.exerciseNotificationPatch,
       exerciseSpaceReadStateUpdate: args.exerciseSpaceReadStateUpdate,
+      exerciseThreadReadStateUpdate: args.exerciseThreadReadStateUpdate,
       notificationSettingTarget: normalizeNotificationSetting(
         args.notificationSettingTarget,
         "--notification-setting-target",
@@ -1225,6 +1363,7 @@ export async function runUserStateSmoke(
     ...config.surfaces.map(surfacePlan),
     ...notificationPatchPlan(config),
     ...spaceReadStateUpdatePlan(config),
+    ...threadReadStateUpdatePlan(config),
   ];
 
   if (config.dryRun) {
@@ -1288,6 +1427,13 @@ export async function runUserStateSmoke(
         chatRequestWithUserAuthImpl,
       }),
     );
+  }
+  if (config.mutation?.exerciseThreadReadStateUpdate) {
+    mutationResults.push(await exerciseThreadReadStateUpdate({
+      config,
+      oauthClient,
+      chatRequestWithUserAuthImpl,
+    }));
   }
 
   const allResults = [...surfaceResults, ...mutationResults];
@@ -1374,6 +1520,9 @@ function printHelp() {
     "  --exercise-space-read-state-update",
     "                            PATCH the current observed space lastReadTime back to itself.",
     "                            Requires GOOGLE_CHAT_AI_ENABLE_LIVE_USER_READ_STATE_WRITE=1 live.",
+    "  --exercise-thread-read-state-update",
+    "                            Move the smoke thread cursor backward, then restore and verify it.",
+    "                            Requires a full --thread resource and the read-state write gate.",
     "  --notification-setting-target <enum>",
     "                            Optional ALL, MAIN_CONVERSATIONS, FOR_YOU, or OFF target.",
     "",
