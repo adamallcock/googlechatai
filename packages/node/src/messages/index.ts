@@ -24,6 +24,8 @@ export interface ChatPlanRequest {
   path: string;
   query: JsonObject;
   body: JsonObject | null;
+  /** Set false to prevent transient retries of an otherwise replayable mutation. */
+  idempotent?: boolean;
   throttle?: ChatPlanRequestThrottle;
   [extra: string]: unknown;
 }

@@ -147,6 +147,12 @@ from .threads import (
     project_model_context,
     render_ai_context,
 )
+from .threads.read_state import (
+    get_thread_read_state,
+    plan_get_thread_read_state,
+    plan_update_thread_read_state,
+    update_thread_read_state,
+)
 from .transport import (
     DuplicateEventGuardResult,
     FileIdempotencyStore,
@@ -394,6 +400,10 @@ __all__ = [
     "plan_placeholder_response",
     "plan_read_space_context",
     "plan_read_thread_context",
+    "get_thread_read_state",
+    "plan_get_thread_read_state",
+    "plan_update_thread_read_state",
+    "update_thread_read_state",
     "project_model_context",
     "plan_reply_in_thread",
     "plan_reply_to_event",

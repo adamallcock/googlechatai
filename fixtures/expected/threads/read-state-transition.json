@@ -1,0 +1,21 @@
+{
+  "thread": "spaces/AAA/threads/BBB",
+  "requestName": "users/me/spaces/AAA/threads/BBB/threadReadState",
+  "initial": {
+    "name": "users/111/spaces/AAA/threads/BBB/threadReadState",
+    "lastReadTime": "2026-11-30T18:00:00Z"
+  },
+  "updated": {
+    "name": "users/111/spaces/AAA/threads/BBB/threadReadState",
+    "lastReadTime": "2026-11-30T17:59:59.123456789Z"
+  },
+  "readScope": "https://www.googleapis.com/auth/chat.users.readstate.readonly",
+  "writeScope": "https://www.googleapis.com/auth/chat.users.readstate",
+  "invalidThreads": [
+    "spaces/AAA",
+    "spaces/AAA/threads/..",
+    "spaces/AAA/threads/BBB?alt=json",
+    "spaces/AAA/threads/%2f",
+    "spaces/AAA/threads/BBB\n"
+  ]
+}

@@ -97,6 +97,16 @@ export {
   renderAiContext,
 } from "./threads/index.js";
 export {
+  getThreadReadState,
+  planGetThreadReadState,
+  planUpdateThreadReadState,
+  updateThreadReadState,
+} from "./threads/read-state.js";
+export type {
+  GetThreadReadStateInput,
+  UpdateThreadReadStateInput,
+} from "./threads/read-state.js";
+export {
   FileArtifactCache,
   InMemoryArtifactCache,
   buildArtifactCacheKey,

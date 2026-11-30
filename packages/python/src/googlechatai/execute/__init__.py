@@ -384,7 +384,9 @@ def execute_chat_plan(
     def perform_request(step: JsonObject, request: JsonObject, path: str) -> Any:
         method = step["method"].upper()
         request_id = _as_string(step["query"].get("requestId"))
-        idempotent = method in ("GET", "DELETE", "PATCH", "PUT") or request_id is not None
+        idempotent = request.get("idempotent") is not False and (
+            method in ("GET", "DELETE", "PATCH", "PUT") or request_id is not None
+        )
         step["url"] = step_url(step, path)
         return client.request(
             resource_path=path,

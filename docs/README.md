@@ -101,6 +101,9 @@ reports as current state.
 - `research/2026-11-09-google-chat-discovery-drift-review.md`: reviewed November
   discovery changes, structured citations, replace-cards removal semantics,
   conservative authentication boundaries, and deterministic CI checks.
+- `research/2026-11-30-google-chat-thread-read-state-discovery-review.md`:
+  reviewed revision `20261126`, thread read-state methods, and OAuth scope
+  requirements for reads and writes.
 - `reports/2026-07-16-public-beta-release-readiness.md`: implemented CLI and
   scaffold surface, full validation and installed-artifact evidence, current
   registry/GitHub state, and exact external publication blockers.

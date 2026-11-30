@@ -2,9 +2,14 @@ import fs from "node:fs/promises";
 import crypto from "node:crypto";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { baselinePath, diffDiscovery } from "./check-live-drift.mjs";
+import { baselinePath, diffDiscovery, discoveryUrl } from "./check-live-drift.mjs";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
+const googleDiscoverySources = new Set([
+  discoveryUrl,
+  "https://www.googleapis.com/discovery/v1/apis/chat/v1/rest",
+]);
+const immutableMirrorSource = /^https:\/\/raw\.githubusercontent\.com\/googleapis\/discovery-artifact-manager\/[a-f0-9]{40}\/discoveries\/chat\.v1\.json$/;
 
 /** Validate reviewed local evidence without fetching a moving upstream target. */
 export function validateBaseline(baseline, sourceBytes) {
@@ -17,8 +22,12 @@ export function validateBaseline(baseline, sourceBytes) {
     errors.push("Expected a Google Chat v1 baseline and discovery document.");
   }
   if (baseline.revision !== document.revision) errors.push("Source revision mismatch.");
-  if (!/^https:\/\/raw\.githubusercontent\.com\/googleapis\/discovery-artifact-manager\/[a-f0-9]{40}\/discoveries\/chat\.v1\.json$/.test(baseline.source ?? "")) {
-    errors.push("Source must identify an immutable upstream commit.");
+  const directCapture = googleDiscoverySources.has(baseline.source);
+  if (!directCapture && !immutableMirrorSource.test(baseline.source ?? "")) {
+    errors.push("Source must identify the official discovery endpoint or an immutable upstream commit.");
+  }
+  if (directCapture && !/^\d{4}-\d{2}-\d{2}$/.test(baseline.checkedAt ?? "")) {
+    errors.push("A direct discovery capture must include its review date.");
   }
   const methods = baseline.methods ?? [];
   if (methods.length === 0 || JSON.stringify(methods) !== JSON.stringify([...new Set(methods)].sort())) {
