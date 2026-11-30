@@ -4,7 +4,7 @@ All notable changes to googlechatai are documented here. The project follows
 semantic versioning from 0.1.0 onward. Prerelease APIs may still change before
 the stable 0.1.0 release.
 
-## Unreleased
+## 0.1.0-beta.6
 
 - Pin Google Chat discovery revision `20261126`. Add user-authorized thread
   read-state reads and opt-in updates in Node.js and Python, including support
