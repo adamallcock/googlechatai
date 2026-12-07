@@ -156,7 +156,8 @@
         "name": { "type": "string" },
         "displayName": { "type": ["string", "null"] },
         "type": { "type": ["string", "null"] },
-        "spaceType": { "type": ["string", "null"] }
+        "spaceType": { "type": ["string", "null"] },
+        "sessionState": { "type": "string" }
       }
     },
     "spaceRefNullable": {

@@ -189,18 +189,29 @@ def _normalize_user(value: Any) -> dict[str, Any] | None:
     }
 
 
-def _normalize_space(value: Any) -> dict[str, Any] | None:
+def _normalize_space(
+    value: Any, message_space: RawMapping | None
+) -> dict[str, Any] | None:
     raw = _as_mapping(value)
     name = _as_string(raw.get("name")) if raw else None
 
     if not raw or not name:
         return None
 
+    session_state = _as_string(raw.get("sessionState"))
+    if (
+        session_state is None
+        and message_space is not None
+        and message_space.get("name") == name
+    ):
+        session_state = _as_string(message_space.get("sessionState"))
+
     return {
         "name": name,
         "displayName": _as_string(raw.get("displayName")),
         "type": _as_string(raw.get("type")),
         "spaceType": _as_string(raw.get("spaceType")),
+        **({"sessionState": session_state} if session_state is not None else {}),
     }
 
 
@@ -574,7 +585,8 @@ def normalize_event(
     message = _normalize_message(raw_message)
     reaction = _normalize_reaction(event.get("reaction"))
     membership = _normalize_membership(event.get("membership"))
-    space = _normalize_space(event.get("space") or ((raw_message or {}).get("space")))
+    message_space = _as_mapping((raw_message or {}).get("space"))
+    space = _normalize_space(event.get("space") or message_space, message_space)
     thread = message["thread"] if message else _normalize_thread(event.get("thread"))
     action = normalize_action(event, source=event_source)
     kind = (

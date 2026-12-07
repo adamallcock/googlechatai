@@ -104,6 +104,8 @@ reports as current state.
 - `research/2026-11-30-google-chat-thread-read-state-discovery-review.md`:
   reviewed revision `20261126`, thread read-state methods, and OAuth scope
   requirements for reads and writes.
+- [December discovery and DM sessions](research/2026-12-07-google-chat-session-discovery-review.md)
+  covers revision `20261203` and async reply routing in session-enabled DMs.
 - `reports/2026-07-16-public-beta-release-readiness.md`: implemented CLI and
   scaffold surface, full validation and installed-artifact evidence, current
   registry/GitHub state, and exact external publication blockers.

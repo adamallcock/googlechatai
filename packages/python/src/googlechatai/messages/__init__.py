@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 import json
@@ -179,6 +180,19 @@ def _client_message_id_for(input_value: Mapping[str, Any], seed: str) -> str:
     return _as_string(input_value.get("clientMessageId")) or generate_client_message_id(seed)
 
 
+def _reply_id_seed(seed: str, target: Mapping[str, Any] | None, operation: str) -> str:
+    if target is None or target.get("reason") != "dm_session_thread":
+        return seed
+    parts = [
+        operation,
+        _as_string(target.get("threadName")),
+        _as_string(target.get("eventId")),
+        seed,
+    ]
+    encoded = json.dumps(parts, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()[:40]
+
+
 def _chat_path(resource_name: str) -> str:
     return f"/v1/{resource_name}"
 
@@ -210,12 +224,15 @@ def _thread_body(input_value: Mapping[str, Any]) -> JsonObject | None:
     return None
 
 
-def _thread_query(thread: Mapping[str, Any] | None) -> JsonObject:
-    return (
-        {"messageReplyOption": DEFAULT_REPLY_MESSAGE_OPTION}
-        if thread is not None
-        else {}
-    )
+def _thread_query(
+    thread: Mapping[str, Any] | None, reply_target: Mapping[str, Any] | None = None
+) -> JsonObject:
+    if thread is None:
+        return {}
+    return {
+        "messageReplyOption": _as_string((reply_target or {}).get("messageReplyOption"))
+        or DEFAULT_REPLY_MESSAGE_OPTION
+    }
 
 
 def _as_mapping(value: Any) -> Mapping[str, Any] | None:
@@ -246,17 +263,28 @@ def _bool_at(value: Mapping[str, Any], *keys: str) -> bool | None:
     return _as_bool(parent.get(keys[-1])) if parent is not None else None
 
 
-def _reply_policy(input_value: Mapping[str, Any]) -> JsonObject:
+def _reply_policy(input_value: Mapping[str, Any], is_session_dm: bool) -> JsonObject:
     raw_policy = _as_mapping(input_value.get("replyRouting")) or _as_mapping(
         input_value.get("replyPolicy")
     ) or {}
     strategy = _as_string(raw_policy.get("strategy")) or "mimic"
-    dm = _as_string(raw_policy.get("dm")) or "topLevel"
+    dm_override = _as_string(raw_policy.get("dm"))
+    use_session_defaults = (
+        is_session_dm
+        and strategy == "mimic"
+        and dm_override != "topLevel"
+        and not _as_string(input_value.get("thread"))
+        and not _as_string(input_value.get("threadKey"))
+    )
+    dm = dm_override or ("thread" if use_session_defaults else "topLevel")
     room_top_level = _as_string(raw_policy.get("roomTopLevel")) or "thread"
     room_thread_reply = _as_string(raw_policy.get("roomThreadReply")) or "thread"
-    missing_thread = _as_string(raw_policy.get("missingThread")) or "threadKey"
+    missing_thread = _as_string(raw_policy.get("missingThread")) or (
+        "fail" if use_session_defaults else "threadKey"
+    )
     message_reply_option = (
-        _as_string(raw_policy.get("messageReplyOption")) or DEFAULT_REPLY_MESSAGE_OPTION
+        _as_string(raw_policy.get("messageReplyOption"))
+        or ("REPLY_MESSAGE_OR_FAIL" if use_session_defaults else DEFAULT_REPLY_MESSAGE_OPTION)
     )
 
     if strategy not in REPLY_STRATEGIES:
@@ -330,12 +358,23 @@ def _event_is_dm(input_value: Mapping[str, Any], event: Mapping[str, Any]) -> bo
         or _string_at(event, "space", "type")
         or _string_at(event, "space", "spaceType")
         or _string_at(event, "message", "space", "type")
+        or _string_at(event, "message", "space", "spaceType")
     )
     return (
         _bool_at(event, "message", "state", "directMessage") is True
         or _as_string(event.get("kind")) == "message.direct"
         or space_type in {"DM", "DIRECT_MESSAGE"}
     )
+
+
+def _event_session_state(event: Mapping[str, Any], space: str) -> str | None:
+    for keys in (("space",), ("message", "space")):
+        candidate = _nested_mapping(event, *keys)
+        if candidate is not None and candidate.get("name") == space:
+            session_state = _as_string(candidate.get("sessionState"))
+            if session_state is not None:
+                return session_state
+    return None
 
 
 def _event_is_thread_reply(
@@ -373,6 +412,7 @@ def _reply_target_result(
     reason: str,
     thread_name: str | None = None,
     thread_key: str | None = None,
+    event_id: str | None = None,
     warnings: list[str] | None = None,
 ) -> JsonObject:
     message_reply_option = (
@@ -390,6 +430,7 @@ def _reply_target_result(
         "threadKey": thread_key,
         "messageReplyOption": message_reply_option,
         "reason": reason,
+        **({"eventId": event_id} if event_id else {}),
         "warnings": warnings or [],
         "systemNotes": [
             "System Note: Reply routing selected a thread reply target."
@@ -438,10 +479,11 @@ def _reply_target_for_missing_thread(
 
 def resolve_reply_target(input_value: Mapping[str, Any]) -> JsonObject:
     event = _event_like(input_value)
-    policy = _reply_policy(input_value)
     space = _event_space(input_value, event)
     thread = _event_thread(input_value, event)
     is_dm = _event_is_dm(input_value, event)
+    is_session_dm = is_dm and _event_session_state(event, space) == "THREAD"
+    policy = _reply_policy(input_value, is_session_dm)
     is_thread_reply = _event_is_thread_reply(input_value, event, thread)
 
     if _as_string(input_value.get("thread")) and _as_string(input_value.get("threadKey")):
@@ -492,7 +534,15 @@ def resolve_reply_target(input_value: Mapping[str, Any]) -> JsonObject:
         )
     if is_dm:
         if policy["dm"] == "thread":
+            reason = "dm_session_thread" if is_session_dm else "dm_thread"
             if thread:
+                event_id = None
+                if is_session_dm:
+                    event_id = (
+                        _as_string(event.get("eventId"))
+                        or _as_string(input_value.get("eventId"))
+                        or _event_message_name(input_value, event)
+                    )
                 return _reply_target_result(
                     input_value,
                     conversation="dm",
@@ -500,10 +550,11 @@ def resolve_reply_target(input_value: Mapping[str, Any]) -> JsonObject:
                     space=space,
                     thread_name=thread,
                     policy=policy,
-                    reason="dm_thread",
+                    reason=reason,
+                    event_id=event_id,
                 )
             return _reply_target_for_missing_thread(
-                input_value, event, policy, is_dm=True, space=space, reason_prefix="dm_thread"
+                input_value, event, policy, is_dm=True, space=space, reason_prefix=reason
             )
         return _reply_target_result(
             input_value,
@@ -724,23 +775,26 @@ def _fallback_create_request(
     input_value: Mapping[str, Any],
     body: JsonObject,
 ) -> JsonObject:
+    reply_target = _as_mapping(handle.get("replyTarget"))
+    seed = _reply_id_seed(
+        f"{handle.get('messageName')}-fallback", reply_target, "placeholder-fallback"
+    )
     fallback_body = dict(body)
     query: JsonObject = {
         "requestId": _as_string(input_value.get("fallbackRequestId"))
-        or generate_request_id(f"{handle.get('messageName')}-fallback"),
+        or generate_request_id(seed),
         "messageId": _as_string(input_value.get("fallbackClientMessageId"))
-        or generate_client_message_id(f"{handle.get('messageName')}-fallback"),
+        or generate_client_message_id(seed),
     }
     thread_name = _as_string(handle.get("threadName"))
     thread_key = _as_string(handle.get("threadKey"))
 
     if thread_name:
         fallback_body["thread"] = {"name": thread_name}
-        query.update(_thread_query(fallback_body["thread"]))
     elif thread_key:
         fallback_body["thread"] = {"threadKey": thread_key}
-        query.update(_thread_query(fallback_body["thread"]))
 
+    query.update(_thread_query(_as_mapping(fallback_body.get("thread")), reply_target))
     return _create_message_request(_required_string(handle, "space"), query, fallback_body)
 
 
@@ -921,8 +975,9 @@ def plan_placeholder_response(input_value: Mapping[str, Any]) -> JsonObject:
     )
     text_selection = select_placeholder_text(input_value)
     placeholder_text = _required_string(text_selection, "text")
-    request_id = _request_id_for(input_value, f"{space}-{placeholder_text}")
-    client_message_id = _client_message_id_for(input_value, f"{space}-{placeholder_text}")
+    seed = _reply_id_seed(f"{space}-{placeholder_text}", reply_target, "placeholder")
+    request_id = _request_id_for(input_value, seed)
+    client_message_id = _client_message_id_for(input_value, seed)
     thread = (
         _thread_from_reply_target(reply_target)
         if reply_target
@@ -948,7 +1003,7 @@ def plan_placeholder_response(input_value: Mapping[str, Any]) -> JsonObject:
                 {
                     "requestId": request_id,
                     "messageId": client_message_id,
-                    **_thread_query(thread),
+                    **_thread_query(thread, reply_target),
                 },
                 body,
             )
@@ -1572,22 +1627,14 @@ def plan_reply_in_thread(input_value: Mapping[str, Any]) -> JsonObject:
 
 def plan_reply_to_event(input_value: Mapping[str, Any]) -> JsonObject:
     text = _required_string(input_value, "text")
-    target = resolve_reply_target(input_value)
+    target = _as_mapping(input_value.get("replyTarget")) or resolve_reply_target(input_value)
     space = _required_string(target, "space")
-    request_id = _request_id_for(input_value, f"{space}-{text}")
-    client_message_id = _client_message_id_for(input_value, f"{space}-{text}")
-    body: JsonObject = {"text": text}
-    query: JsonObject = {"requestId": request_id, "messageId": client_message_id}
-    thread_name = _as_string(target.get("threadName"))
-    thread_key = _as_string(target.get("threadKey"))
-    message_reply_option = _as_string(target.get("messageReplyOption"))
-
-    if thread_name:
-        body["thread"] = {"name": thread_name}
-    elif thread_key:
-        body["thread"] = {"threadKey": thread_key}
-    if "thread" in body and message_reply_option:
-        query["messageReplyOption"] = message_reply_option
+    seed = _reply_id_seed(f"{space}-{text}", target, "reply")
+    request_id = _request_id_for(input_value, seed)
+    client_message_id = _client_message_id_for(input_value, seed)
+    thread = _thread_from_reply_target(target)
+    body = {"text": text, "thread": thread} if thread is not None else {"text": text}
+    query = {"requestId": request_id, "messageId": client_message_id, **_thread_query(thread, target)}
 
     return _call_plan(
         "messages.replyToEvent",

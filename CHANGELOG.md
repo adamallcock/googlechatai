@@ -4,6 +4,13 @@ All notable changes to googlechatai are documented here. The project follows
 semantic versioning from 0.1.0 onward. Prerelease APIs may still change before
 the stable 0.1.0 release.
 
+## Unreleased
+
+- Pin Google Chat discovery revision `20261203`, including the three Developer
+  Preview thread-session methods in the method inventory.
+- Preserve the session state on normalized events and keep asynchronous replies
+  and placeholder recovery in the active DM session in Node.js and Python.
+
 ## 0.1.0-beta.6
 
 - Pin Google Chat discovery revision `20261126`. Add user-authorized thread

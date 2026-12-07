@@ -1,0 +1,30 @@
+{
+  "type": "MESSAGE",
+  "eventTime": "2026-12-07T18:00:00Z",
+  "space": {
+    "name": "spaces/DM1",
+    "spaceType": "DIRECT_MESSAGE",
+    "singleUserBotDm": true
+  },
+  "user": {
+    "name": "users/123",
+    "type": "HUMAN"
+  },
+  "message": {
+    "name": "spaces/DM1/messages/REQUEST",
+    "text": "Summarize the rollout.",
+    "space": {
+      "name": "spaces/DM1",
+      "spaceType": "DIRECT_MESSAGE",
+      "singleUserBotDm": true,
+      "sessionState": "THREAD",
+      "sessionEnableTime": "2026-12-07T17:00:00Z"
+    },
+    "thread": {
+      "name": "spaces/DM1/threads/SESSION",
+      "threadMetadata": {
+        "title": "Rollout summary"
+      }
+    }
+  }
+}

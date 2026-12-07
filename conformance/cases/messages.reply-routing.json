@@ -713,5 +713,94 @@
         "System Note: Reply routing selected a thread reply target."
       ]
     }
+  },
+  {
+    "id": "messages.reply-to-event.dm-session",
+    "description": "Keep an asynchronous reply in its existing DM session using a stable message ID.",
+    "operation": "messages.replyToEvent",
+    "input": {
+      "event": {
+        "kind": "message.direct",
+        "eventId": "session-event-1",
+        "space": {
+          "name": "spaces/DM1",
+          "spaceType": "DIRECT_MESSAGE",
+          "sessionState": "THREAD"
+        },
+        "thread": {
+          "name": "spaces/DM1/threads/SESSION"
+        }
+      },
+      "text": "Résumé ready."
+    },
+    "expect": {
+      "kind": "chat.call_plan",
+      "operation": "messages.replyToEvent",
+      "dryRun": true,
+      "capability": {
+        "ok": true,
+        "authMode": "app",
+        "requiredScopes": [
+          "https://www.googleapis.com/auth/chat.bot"
+        ],
+        "reasons": []
+      },
+      "requests": [
+        {
+          "resource": "spaces.messages.create",
+          "method": "POST",
+          "path": "/v1/spaces/DM1/messages",
+          "query": {
+            "requestId": "req-a2fa2188cd12dfe3575145a6cbbed84b6e5f4bf1",
+            "messageId": "client-a2fa2188cd12dfe3575145a6cbbed84b6e5f4bf1",
+            "messageReplyOption": "REPLY_MESSAGE_OR_FAIL"
+          },
+          "body": {
+            "text": "Résumé ready.",
+            "thread": {
+              "name": "spaces/DM1/threads/SESSION"
+            }
+          }
+        }
+      ],
+      "idempotency": {
+        "requestId": "req-a2fa2188cd12dfe3575145a6cbbed84b6e5f4bf1",
+        "clientMessageId": "client-a2fa2188cd12dfe3575145a6cbbed84b6e5f4bf1"
+      },
+      "replyTarget": {
+        "kind": "chat.reply_target",
+        "status": "ready",
+        "source": "event",
+        "policy": {
+          "strategy": "mimic",
+          "dm": "thread",
+          "roomTopLevel": "thread",
+          "roomThreadReply": "thread",
+          "missingThread": "fail",
+          "messageReplyOption": "REPLY_MESSAGE_OR_FAIL"
+        },
+        "conversation": "dm",
+        "route": "thread",
+        "space": "spaces/DM1",
+        "threadName": "spaces/DM1/threads/SESSION",
+        "threadKey": null,
+        "messageReplyOption": "REPLY_MESSAGE_OR_FAIL",
+        "reason": "dm_session_thread",
+        "eventId": "session-event-1",
+        "warnings": [],
+        "systemNotes": [
+          "System Note: Reply routing selected a thread reply target."
+        ]
+      },
+      "safety": {
+        "liveAllowed": false,
+        "directMessage": true,
+        "notes": [
+          "Dry run only; no Google Chat API call was executed.",
+          "Direct messages are planned only; W9 never executes DM operations."
+        ]
+      },
+      "warnings": []
+    }
   }
 ]

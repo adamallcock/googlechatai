@@ -16,6 +16,7 @@ import {
   hydratePlaceholderResponseHandle,
   InMemoryAsyncResponseQueue,
   InMemoryIdentityCache,
+  normalizeEvent,
   normalizeSearchMessagesResponse,
   planBufferedPlaceholderCompletion,
   planBufferedStreamMessage,
@@ -86,6 +87,104 @@ describe("message dry-run call plans", () => {
     expect(buildUpdateMask({ accessoryWidgets: [], text: "hi", cardsV2: [] })).toBe(
       "text,cardsV2,accessoryWidgets",
     );
+  });
+
+  it("uses the incoming DM session thread for direct and queued async replies", () => {
+    const raw = readJson<Record<string, unknown>>("fixtures/events/message-created/dm-session.json");
+    const event = normalizeEvent(raw);
+    const expectedRequest = {
+      path: "/v1/spaces/DM1/messages",
+      query: { messageReplyOption: "REPLY_MESSAGE_OR_FAIL" },
+      body: { thread: { name: "spaces/DM1/threads/SESSION" } },
+    };
+    expect(event.space?.sessionState).toBe("THREAD");
+    const reply = planReplyToEvent({ event, text: "The rollout is complete." });
+    expect(reply.requests[0]).toMatchObject(expectedRequest);
+    expect(reply.replyTarget).toMatchObject({ reason: "dm_session_thread" });
+    expect(planReplyToEvent({
+      event: { ...raw, space: undefined },
+      text: "The rollout is complete.",
+    }).requests[0]).toMatchObject(expectedRequest);
+
+    const queued = planAsyncResponse({
+      event,
+      eventId: event.eventId,
+      now: event.receivedAt,
+      respondWithPlaceholder: false,
+      expectedWorkMs: 60_000,
+    });
+    const task = queued.queue?.task as { replyTarget: ReturnType<typeof resolveReplyTarget> };
+    expect(queued.strategy).toBe("queue_only");
+    expect(task.replyTarget).toEqual(reply.replyTarget);
+    const delivered = planReplyToEvent({
+      replyTarget: task.replyTarget,
+      text: "The rollout is complete.",
+    });
+    expect(delivered.requests[0]).toEqual(reply.requests[0]);
+
+    const placeholder = planAsyncResponse({
+      event,
+      eventId: event.eventId,
+      now: event.receivedAt,
+      createdMessage: { name: "spaces/DM1/messages/PLACEHOLDER" },
+    });
+    expect(placeholder.placeholderPlan?.requests[0]).toMatchObject(expectedRequest);
+    expect(placeholder.replyHandle).not.toBeNull();
+    const completion = planCompletePlaceholderResponse({
+      handle: placeholder.replyHandle!,
+      text: "The rollout is complete.",
+      onPatchFailure: "createNewMessage",
+    });
+    expect(completion.placeholder).toMatchObject({
+      fallback: { request: expectedRequest },
+    });
+  });
+
+  it("scopes generated session message IDs to the interaction and thread", () => {
+    const raw = readJson<Record<string, unknown>>("fixtures/events/message-created/dm-session.json");
+    const event = normalizeEvent(raw);
+    const nextEvent = { ...event, eventId: "next-event" };
+    const otherSession = {
+      ...event,
+      message: null,
+      thread: { name: "spaces/DM1/threads/OTHER" },
+    };
+    const sameText = "The rollout is complete. ".repeat(10);
+    for (const plan of [
+      (eventInput: typeof event) => planReplyToEvent({ event: eventInput, text: sameText }),
+      (eventInput: typeof event) => planPlaceholderResponse({ event: eventInput }),
+    ]) {
+      const original = plan(event).idempotency;
+      expect(plan(event).idempotency).toEqual(original);
+      for (const other of [nextEvent, otherSession]) {
+        expect(plan(other).idempotency.requestId).not.toBe(original.requestId);
+        expect(plan(other).idempotency.clientMessageId).not.toBe(original.clientMessageId);
+      }
+      expect(original.clientMessageId).toMatch(/^client-[a-z0-9-]{1,56}$/);
+    }
+  });
+
+  it("honors DM routing overrides and requires a thread name for the default session route", () => {
+    const raw = readJson<{
+      space: Record<string, unknown>;
+      message: Record<string, unknown>;
+    }>("fixtures/events/message-created/dm-session.json");
+    const event = normalizeEvent(raw);
+    const ordinaryDm = normalizeEvent({
+      ...raw,
+      space: { ...raw.space, sessionState: "NOT_SUPPORTED" },
+    });
+    expect(ordinaryDm.space?.sessionState).toBe("NOT_SUPPORTED");
+    expect(resolveReplyTarget({ event: ordinaryDm }).reason).toBe("dm_top_level");
+    expect(resolveReplyTarget({ event, replyRouting: { dm: "topLevel" } }).route).toBe("topLevel");
+    expect(resolveReplyTarget({ event, threadKey: "new-session" })).toMatchObject({
+      threadKey: "new-session",
+      messageReplyOption: "REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD",
+    });
+
+    const missingThread = normalizeEvent({ ...raw, message: { ...raw.message, thread: null } });
+    expect(() => planReplyToEvent({ event: missingThread, text: "The rollout is complete." }))
+      .toThrow(/did not include a thread name/);
   });
 
   it("resolves reply targets by mimicking DM, room thread, and room top-level context", () => {

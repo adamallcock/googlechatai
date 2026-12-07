@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 export const baselinePath = path.join(
   repoRoot,
-  "discovery/google-chat-v1-20261126.methods.json",
+  "discovery/google-chat-v1-20261203.methods.json",
 );
 export const discoveryUrl = "https://chat.googleapis.com/$discovery/rest?version=v1";
 
