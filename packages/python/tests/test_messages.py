@@ -15,6 +15,7 @@ from googlechatai import (
     hydrate_placeholder_response_handle,
     InMemoryAsyncResponseQueue,
     InMemoryIdentityCache,
+    normalize_event,
     normalize_search_messages_response,
     plan_buffered_placeholder_completion,
     plan_buffered_stream_message,
@@ -85,6 +86,92 @@ class MessageCallPlanTests(unittest.TestCase):
             ),
             "text,cardsV2,accessoryWidgets",
         )
+
+    def test_uses_the_incoming_dm_session_thread_for_async_replies(self) -> None:
+        raw = read_json("fixtures/events/message-created/dm-session.json")
+        event = normalize_event(raw)
+        self.assertEqual(event["space"]["sessionState"], "THREAD")
+
+        def check_request(request):
+            self.assertEqual(request["path"], "/v1/spaces/DM1/messages")
+            self.assertEqual(request["query"]["messageReplyOption"], "REPLY_MESSAGE_OR_FAIL")
+            self.assertEqual(request["body"]["thread"], {"name": "spaces/DM1/threads/SESSION"})
+
+        reply = plan_reply_to_event({"event": event, "text": "The rollout is complete."})
+        check_request(reply["requests"][0])
+        self.assertEqual(reply["replyTarget"]["reason"], "dm_session_thread")
+        nested_space_reply = plan_reply_to_event(
+            {"event": {**raw, "space": None}, "text": "The rollout is complete."}
+        )
+        check_request(nested_space_reply["requests"][0])
+
+        async_input = {"event": event, "eventId": event["eventId"], "now": event["receivedAt"]}
+        queued = plan_async_response(
+            {**async_input, "respondWithPlaceholder": False, "expectedWorkMs": 60_000}
+        )
+        self.assertEqual(queued["strategy"], "queue_only")
+        queued_target = queued["queue"]["task"]["replyTarget"]
+        self.assertEqual(queued_target, reply["replyTarget"])
+        delivered = plan_reply_to_event(
+            {"replyTarget": queued_target, "text": "The rollout is complete."}
+        )
+        self.assertEqual(delivered["requests"][0], reply["requests"][0])
+
+        placeholder = plan_async_response(
+            {**async_input, "createdMessage": {"name": "spaces/DM1/messages/PLACEHOLDER"}}
+        )
+        check_request(placeholder["placeholderPlan"]["requests"][0])
+        completion = plan_complete_placeholder_response(
+            {
+                "handle": placeholder["replyHandle"],
+                "text": "The rollout is complete.",
+                "onPatchFailure": "createNewMessage",
+            }
+        )
+        check_request(completion["placeholder"]["fallback"]["request"])
+
+    def test_session_message_ids_are_scoped_to_the_interaction_and_thread(self) -> None:
+        raw = read_json("fixtures/events/message-created/dm-session.json")
+        event = normalize_event(raw)
+        next_event = {**event, "eventId": "next-event"}
+        other_session = {
+            **event,
+            "message": None,
+            "thread": {"name": "spaces/DM1/threads/OTHER"},
+        }
+        for plan, fields in (
+            (plan_reply_to_event, {"text": "The rollout is complete. " * 10}),
+            (plan_placeholder_response, {}),
+        ):
+            original = plan({"event": event, **fields})["idempotency"]
+            self.assertEqual(plan({"event": event, **fields})["idempotency"], original)
+            for other in (next_event, other_session):
+                other_ids = plan({"event": other, **fields})["idempotency"]
+                self.assertNotEqual(other_ids["requestId"], original["requestId"])
+                self.assertNotEqual(other_ids["clientMessageId"], original["clientMessageId"])
+            self.assertRegex(original["clientMessageId"], r"^client-[a-z0-9-]{1,56}$")
+
+    def test_dm_session_reply_honors_overrides_and_requires_a_thread_name(self) -> None:
+        raw = read_json("fixtures/events/message-created/dm-session.json")
+        event = normalize_event(raw)
+        ordinary_dm = normalize_event(
+            {**raw, "space": {**raw["space"], "sessionState": "NOT_SUPPORTED"}}
+        )
+        self.assertEqual(ordinary_dm["space"]["sessionState"], "NOT_SUPPORTED")
+        self.assertEqual(resolve_reply_target({"event": ordinary_dm})["reason"], "dm_top_level")
+        self.assertEqual(
+            resolve_reply_target({"event": event, "replyRouting": {"dm": "topLevel"}})["route"],
+            "topLevel",
+        )
+        explicit_target = resolve_reply_target({"event": event, "threadKey": "new-session"})
+        self.assertEqual(explicit_target["threadKey"], "new-session")
+        self.assertEqual(
+            explicit_target["messageReplyOption"], "REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD"
+        )
+
+        missing_thread = normalize_event({**raw, "message": {**raw["message"], "thread": None}})
+        with self.assertRaisesRegex(TypeError, "did not include a thread name"):
+            plan_reply_to_event({"event": missing_thread, "text": "The rollout is complete."})
 
     def test_resolves_reply_targets_by_mimicking_chat_context(self) -> None:
         self.assertEqual(

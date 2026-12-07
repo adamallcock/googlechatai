@@ -200,7 +200,7 @@ function normalizeUser(value: unknown): ChatUserRef | null {
   } as ChatUserRef;
 }
 
-function normalizeSpace(value: unknown): ChatSpaceRef | null {
+function normalizeSpace(value: unknown, messageSpace: RawRecord | null): ChatSpaceRef | null {
   const raw = asRecord(value);
   const name = asString(raw?.name);
 
@@ -208,11 +208,16 @@ function normalizeSpace(value: unknown): ChatSpaceRef | null {
     return null;
   }
 
+  const sessionState =
+    asString(raw.sessionState) ??
+    (messageSpace?.name === name ? asString(messageSpace.sessionState) : null);
+
   return {
     name,
     displayName: asString(raw.displayName),
     type: asString(raw.type),
     spaceType: asString(raw.spaceType),
+    ...(sessionState === null ? {} : { sessionState }),
   } as ChatSpaceRef;
 }
 
@@ -587,7 +592,8 @@ export function normalizeEvent(
   const message = normalizeMessage(rawMessage);
   const reaction = normalizeReaction(event.reaction);
   const membership = normalizeMembership(event.membership);
-  const space = normalizeSpace(event.space ?? rawMessage?.space);
+  const messageSpace = asRecord(rawMessage?.space);
+  const space = normalizeSpace(event.space ?? messageSpace, messageSpace);
   const thread = message?.thread ?? normalizeThread(event.thread);
   const action = normalizeChatAction(event, { source });
   const kind =

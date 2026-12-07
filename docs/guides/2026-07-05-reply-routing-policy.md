@@ -39,7 +39,8 @@ surfaces instead:
 
 | Incoming context | Default route | Reason |
 | --- | --- | --- |
-| DM top-level message | Top-level message in the DM | `dm_top_level` |
+| DM without sessions | Top-level message in the DM | `dm_top_level` |
+| DM with `space.sessionState: "THREAD"` | Same session thread | `dm_session_thread` |
 | Room thread reply | Same thread | `room_thread_reply` |
 | Room top-level invocation | Thread target | `room_top_level_thread` |
 | Room top-level invocation without a thread name | Stable `thread.threadKey` fallback | `room_top_level_thread_key` |
@@ -72,11 +73,11 @@ Supported fields:
 | Field | Values | Default | Meaning |
 | --- | --- | --- | --- |
 | `strategy` | `mimic`, `thread`, `topLevel` | `mimic` | Overall routing mode. |
-| `dm` | `topLevel`, `thread` | `topLevel` | Route for DMs when using `mimic`. |
+| `dm` | `topLevel`, `thread` | `thread` in session-enabled DMs, otherwise `topLevel` | Route for DMs when using `mimic`. |
 | `roomTopLevel` | `thread`, `topLevel` | `thread` | Route for top-level room invocations when using `mimic`. |
 | `roomThreadReply` | `thread`, `topLevel` | `thread` | Route for threaded room invocations when using `mimic`. |
-| `missingThread` | `threadKey`, `topLevel`, `fail` | `threadKey` | What to do when policy selected a thread but the event has no thread name. |
-| `messageReplyOption` | Google Chat `MessageReplyOption` enum string | `REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD` | Query value for async `spaces.messages.create` calls that include a thread target. |
+| `missingThread` | `threadKey`, `topLevel`, `fail` | `fail` for session replies under `mimic`, otherwise `threadKey` | What to do when policy selected a thread but the event has no thread name. |
+| `messageReplyOption` | Google Chat `MessageReplyOption` enum string | `REPLY_MESSAGE_OR_FAIL` for session replies under `mimic`, otherwise `REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD` | Query value for async `spaces.messages.create` calls that include a thread target. |
 
 Explicit `thread` or `threadKey` fields on the planner input win over the
 policy. Supplying both is an error.
@@ -110,7 +111,12 @@ long-running response surface:
   strategy, and AI-facing `systemNotes`.
 - Queue-only async work with an event target uses
   `messages.replyToEvent` as the final delivery operation instead of falling
-  back to a generic space message.
+  back to a generic space message. Pass the queue task's `replyTarget` to
+  `planReplyToEvent` or `plan_reply_to_event` to use the target resolved when
+  the event was received.
+- Placeholder creation and patch-failure recovery use the original target's
+  `messageReplyOption`. For a session reply, this keeps recovery in the
+  same session if the placeholder disappears.
 - Node router helpers expose `ctx.reply.target()`, `ctx.reply.placeholder()`,
   and `ctx.ai.replyTarget()`. Python exposes the same contract through
   `ctx.reply.target()`, `ctx.reply.placeholder(...).reply_target`,
@@ -137,3 +143,4 @@ References:
 - <https://developers.google.com/workspace/chat/receive-respond-interactions>
 - <https://developers.google.com/workspace/chat/create-messages>
 - <https://developers.google.com/workspace/chat/api/reference/rest/v1/spaces.messages/create>
+- <https://developers.google.com/workspace/chat/sessions>

@@ -51,6 +51,7 @@ export interface ChatSpaceRef {
   displayName: string | null;
   type: string | null;
   spaceType?: string | null;
+  sessionState?: string;
 }
 
 export interface ChatThreadRef {

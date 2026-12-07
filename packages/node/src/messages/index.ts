@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import {
   normalizeMessage,
@@ -85,6 +85,7 @@ export interface ReplyTarget {
   threadKey: string | null;
   messageReplyOption: string | null;
   reason: string;
+  eventId?: string;
   warnings: string[];
   systemNotes: string[];
   [extra: string]: unknown;
@@ -200,6 +201,7 @@ export interface ReplyToEventInput
   extends MessageIdempotencyInput,
     ResolveReplyTargetInput {
   text: string;
+  replyTarget?: ReplyTarget;
 }
 
 export interface StartThreadInput extends MessageIdempotencyInput {
@@ -563,6 +565,14 @@ function clientMessageIdFor(input: JsonObject, seed: string): string {
   return asString(input.clientMessageId) ?? generateClientMessageId(seed);
 }
 
+function replyIdSeed(seed: string, target: JsonObject | null, operation: string): string {
+  if (target?.reason !== "dm_session_thread") {
+    return seed;
+  }
+  const parts = [operation, asString(target.threadName), asString(target.eventId), seed];
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 40);
+}
+
 function chatPath(resourceName: string): string {
   return `/v1/${resourceName}`;
 }
@@ -601,10 +611,13 @@ function threadBody(input: JsonObject): JsonObject | null {
   return null;
 }
 
-function threadQuery(thread: JsonObject | null): JsonObject {
+function threadQuery(thread: JsonObject | null, replyTarget?: JsonObject | null): JsonObject {
   return thread === null
     ? {}
-    : { messageReplyOption: DEFAULT_REPLY_MESSAGE_OPTION };
+    : {
+        messageReplyOption:
+          asString(replyTarget?.messageReplyOption) ?? DEFAULT_REPLY_MESSAGE_OPTION,
+      };
 }
 
 function nestedRecord(input: JsonObject, ...keys: string[]): JsonObject | null {
@@ -631,15 +644,24 @@ function boolAt(input: JsonObject, ...keys: string[]): boolean | null {
   return asBoolean(parent?.[keys[keys.length - 1]!]);
 }
 
-function replyPolicy(input: JsonObject): ReplyRoutingPolicy {
+function replyPolicy(input: JsonObject, isSessionDm: boolean): ReplyRoutingPolicy {
   const rawPolicy = asRecord(input.replyRouting) ?? asRecord(input.replyPolicy) ?? {};
   const strategy = asString(rawPolicy.strategy) ?? "mimic";
-  const dm = asString(rawPolicy.dm) ?? "topLevel";
+  const dmOverride = asString(rawPolicy.dm);
+  const useSessionDefaults =
+    isSessionDm &&
+    strategy === "mimic" &&
+    dmOverride !== "topLevel" &&
+    !asString(input.thread) &&
+    !asString(input.threadKey);
+  const dm = dmOverride ?? (useSessionDefaults ? "thread" : "topLevel");
   const roomTopLevel = asString(rawPolicy.roomTopLevel) ?? "thread";
   const roomThreadReply = asString(rawPolicy.roomThreadReply) ?? "thread";
-  const missingThread = asString(rawPolicy.missingThread) ?? "threadKey";
+  const missingThread =
+    asString(rawPolicy.missingThread) ?? (useSessionDefaults ? "fail" : "threadKey");
   const messageReplyOption =
-    asString(rawPolicy.messageReplyOption) ?? DEFAULT_REPLY_MESSAGE_OPTION;
+    asString(rawPolicy.messageReplyOption) ??
+    (useSessionDefaults ? "REPLY_MESSAGE_OR_FAIL" : DEFAULT_REPLY_MESSAGE_OPTION);
 
   if (!REPLY_STRATEGIES.includes(strategy)) {
     throw new TypeError(`Expected replyRouting.strategy to be one of ${REPLY_STRATEGIES.join(", ")}.`);
@@ -711,12 +733,22 @@ function eventIsDm(input: JsonObject, event: JsonObject): boolean {
     asString(input.spaceType) ??
     stringAt(event, "space", "type") ??
     stringAt(event, "space", "spaceType") ??
-    stringAt(event, "message", "space", "type");
+    stringAt(event, "message", "space", "type") ??
+    stringAt(event, "message", "space", "spaceType");
   return (
     boolAt(event, "message", "state", "directMessage") === true ||
     asString(event.kind) === "message.direct" ||
     spaceType === "DM" ||
     spaceType === "DIRECT_MESSAGE"
+  );
+}
+
+function eventSessionState(event: JsonObject, space: string): string | null {
+  const eventSpace = nestedRecord(event, "space");
+  const messageSpace = nestedRecord(event, "message", "space");
+  return (
+    (eventSpace?.name === space ? asString(eventSpace.sessionState) : null) ??
+    (messageSpace?.name === space ? asString(messageSpace.sessionState) : null)
   );
 }
 
@@ -751,6 +783,7 @@ function replyTargetResult(input: JsonObject, options: {
   threadName?: string | null;
   threadKey?: string | null;
   reason: string;
+  eventId?: string | null;
   warnings?: string[];
   policy: JsonObject;
 }): ReplyTarget {
@@ -770,6 +803,7 @@ function replyTargetResult(input: JsonObject, options: {
     threadKey,
     messageReplyOption,
     reason: options.reason,
+    ...(options.eventId ? { eventId: options.eventId } : {}),
     warnings: options.warnings ?? [],
     systemNotes: [
       options.route === "thread"
@@ -781,10 +815,11 @@ function replyTargetResult(input: JsonObject, options: {
 
 export function resolveReplyTarget(input: ResolveReplyTargetInput): ReplyTarget {
   const event = eventLike(input);
-  const policy = replyPolicy(input);
   const space = eventSpace(input, event);
   const thread = eventThread(input, event);
   const isDm = eventIsDm(input, event);
+  const isSessionDm = isDm && eventSessionState(event, space) === "THREAD";
+  const policy = replyPolicy(input, isSessionDm);
   const isThreadReply = eventIsThreadReply(input, event, thread);
 
   if (asString(input.thread) && asString(input.threadKey)) {
@@ -837,6 +872,10 @@ export function resolveReplyTarget(input: ResolveReplyTargetInput): ReplyTarget 
   }
 
   if (isDm) {
+    const reason = isSessionDm ? "dm_session_thread" : "dm_thread";
+    const eventId = isSessionDm
+      ? asString(event.eventId) ?? asString(input.eventId) ?? eventMessageName(input, event)
+      : null;
     return policy.dm === "thread"
       ? thread
         ? replyTargetResult(input, {
@@ -844,10 +883,11 @@ export function resolveReplyTarget(input: ResolveReplyTargetInput): ReplyTarget 
             route: "thread",
             space,
             threadName: thread,
-            reason: "dm_thread",
+            reason,
+            eventId,
             policy,
           })
-        : replyTargetForMissingThread(input, event, policy, true, space, "dm_thread")
+        : replyTargetForMissingThread(input, event, policy, true, space, reason)
       : replyTargetResult(input, {
           conversation: "dm",
           route: "topLevel",
@@ -1096,17 +1136,19 @@ function fallbackCreateRequest(
   input: JsonObject,
   body: JsonObject,
 ): JsonObject {
+  const replyTarget = asRecord(handle.replyTarget);
   const threadName = asString(handle.threadName);
   const threadKey = asString(handle.threadKey);
+  const seed = replyIdSeed(`${handle.messageName}-fallback`, replyTarget, "placeholder-fallback");
   const fallbackInput: JsonObject = {
     space: handle.space,
     text: asString(body.text) ?? "placeholder fallback",
     requestId:
       asString(input.fallbackRequestId) ??
-      generateRequestId(`${handle.messageName}-fallback`),
+      generateRequestId(seed),
     clientMessageId:
       asString(input.fallbackClientMessageId) ??
-      generateClientMessageId(`${handle.messageName}-fallback`),
+      generateClientMessageId(seed),
   };
   const fallbackBody = { ...body };
   const query = {
@@ -1116,13 +1158,15 @@ function fallbackCreateRequest(
 
   if (threadName) {
     fallbackBody.thread = { name: threadName };
-    Object.assign(query, threadQuery(fallbackBody.thread as JsonObject));
   } else if (threadKey) {
     fallbackBody.thread = { threadKey };
-    Object.assign(query, threadQuery(fallbackBody.thread as JsonObject));
   }
 
-  return createMessageRequest(asString(handle.space)!, query, fallbackBody);
+  return createMessageRequest(
+    asString(handle.space)!,
+    { ...query, ...threadQuery(asRecord(fallbackBody.thread), replyTarget) },
+    fallbackBody,
+  );
 }
 
 function nonEmptyStringArray(input: unknown, field: string): string[] {
@@ -1334,8 +1378,9 @@ export function planPlaceholderResponse(input: PlaceholderResponseInput): ChatCa
     : requiredString(input, "space");
   const textSelection = selectPlaceholderText(input);
   const placeholderText = requiredString(textSelection, "text");
-  const requestId = requestIdFor(input, `${space}-${placeholderText}`);
-  const clientMessageId = clientMessageIdFor(input, `${space}-${placeholderText}`);
+  const seed = replyIdSeed(`${space}-${placeholderText}`, replyTarget, "placeholder");
+  const requestId = requestIdFor(input, seed);
+  const clientMessageId = clientMessageIdFor(input, seed);
   const thread = replyTarget
     ? threadFromReplyTarget(replyTarget)
     : threadBody(input);
@@ -1360,7 +1405,7 @@ export function planPlaceholderResponse(input: PlaceholderResponseInput): ChatCa
     [
       createMessageRequest(
         space,
-        { requestId, messageId: clientMessageId, ...threadQuery(thread) },
+        { requestId, messageId: clientMessageId, ...threadQuery(thread, replyTarget) },
         body,
       ),
     ],
@@ -1972,24 +2017,14 @@ export function planReplyInThread(input: ReplyInThreadInput): ChatCallPlan {
 
 export function planReplyToEvent(input: ReplyToEventInput): ChatCallPlan {
   const text = requiredString(input, "text");
-  const target = resolveReplyTarget(input);
+  const target = asRecord(input.replyTarget) ?? resolveReplyTarget(input);
   const space = requiredString(target, "space");
-  const requestId = requestIdFor(input, `${space}-${text}`);
-  const clientMessageId = clientMessageIdFor(input, `${space}-${text}`);
-  const body: JsonObject = { text };
-  const query: JsonObject = { requestId, messageId: clientMessageId };
-  const threadName = asString(target.threadName);
-  const threadKey = asString(target.threadKey);
-  const messageReplyOption = asString(target.messageReplyOption);
-
-  if (threadName) {
-    body.thread = { name: threadName };
-  } else if (threadKey) {
-    body.thread = { threadKey };
-  }
-  if (body.thread && messageReplyOption) {
-    query.messageReplyOption = messageReplyOption;
-  }
+  const seed = replyIdSeed(`${space}-${text}`, target, "reply");
+  const requestId = requestIdFor(input, seed);
+  const clientMessageId = clientMessageIdFor(input, seed);
+  const thread = threadFromReplyTarget(target);
+  const body = thread ? { text, thread } : { text };
+  const query = { requestId, messageId: clientMessageId, ...threadQuery(thread, target) };
 
   return callPlan(
     "messages.replyToEvent",

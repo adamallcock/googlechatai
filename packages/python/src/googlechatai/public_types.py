@@ -35,6 +35,7 @@ class ChatSpace(TypedDict, total=False):
     displayName: str | None
     type: str | None
     spaceType: str | None
+    sessionState: str
 
 
 class ChatThread(TypedDict, total=False):
